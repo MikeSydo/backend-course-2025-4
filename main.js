@@ -1,7 +1,8 @@
 const { program } = require('commander'); 
-const fs = require('fs'); 
+const fs = require('fs');
 const http = require('http');
 const { URL } = require('url');
+const { XMLBuilder } = require('fast-xml-parser');
 
 program
   .requiredOption('-i, --input <string>')
@@ -13,21 +14,46 @@ const options = program.opts();
 
 if (!fs.existsSync(options.input)) {
     console.error('Cannot find input file');
-    process.exit(1);
-}
-if (!options.host) {
-    console.error('Cannot find server address');
-    process.exit(1);
-}
-if (!options.port) {
-    console.error('Cannot find port');
-    process.exit(1);
+    process.exit(1);    
 }
 
-const server = http.createServer((req, res) => {
-  res.end(JSON.stringify({
-    data: 'Testing server',
-  }));
+const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, `http://${options.host}:${options.port}`);
+    const params = url.searchParams;
+    
+    const data = await fs.promises.readFile(options.input, 'utf-8');
+
+    let passengersData = data.trim().split('\n').map(line => JSON.parse(line));    
+
+    if (params.get('survived') === 'true') {
+        passengersData = passengersData.filter(p => p.Survived === '1');
+    }
+    
+    const passengers = passengersData.map(passenger => {
+        const passengerData = {
+            name: passenger.Name,
+            ticket: passenger.Ticket
+        };
+        
+        if (params.get('age') === 'true') {
+            passengerData.age = passenger.Age !== null ? passenger.Age : 'N/A';
+        }
+        
+        return passengerData;
+    });
+    
+    const xmlBuilder = new XMLBuilder({
+        format: true
+    });
+    
+    const xmlData = xmlBuilder.build({
+        passengers: {
+            passenger: passengers
+        }
+    });
+    
+    res.writeHead(200, { 'Content-Type': 'application/xml' });
+    res.end(xmlData);
 });
 
 server.listen(options.port, options.host, () => {
