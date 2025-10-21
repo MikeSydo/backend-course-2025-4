@@ -18,42 +18,67 @@ if (!fs.existsSync(options.input)) {
 }
 
 const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, `http://${options.host}:${options.port}`);
-    const params = url.searchParams;
-    
-    const data = await fs.promises.readFile(options.input, 'utf-8');
+    try {
+        const url = new URL(req.url, `http://${options.host}:${options.port}`);
+        const params = url.searchParams;
+        
+        const data = await fs.promises.readFile(options.input, 'utf-8');
+        
+        if (!data || data.trim().length === 0) {
+            const error = new Error('File is empty');
+            error.statusCode = 400;
+            throw error;
+        }
 
-    let passengersData = data.trim().split('\n').map(line => JSON.parse(line));    
+        let passengersData;
 
-    if (params.get('survived') === 'true') {
-        passengersData = passengersData.filter(p => p.Survived === '1');
+        try {
+            passengersData = data.trim().split('\n').map(line => JSON.parse(line));
+        } catch (parseError) {
+            const error = new Error('Failed to parse JSON data');
+            error.statusCode = 400;
+            throw error;
+        }
+
+        if (!passengersData || passengersData.length === 0) {
+            const error = new Error('No passenger data found');
+            error.statusCode = 400;
+            throw error;
+        }
+
+        if (params.get('survived') === 'true') {
+            passengersData = passengersData.filter(p => p.Survived === '1');
+        }
+        
+        const passengers = passengersData.map(passenger => {
+            const passengerData = {
+                name: passenger.Name,
+                ticket: passenger.Ticket
+            };
+            
+            if (params.get('age') === 'true') {
+                passengerData.age = passenger.Age !== null ? passenger.Age : 'N/A';
+            }
+            
+            return passengerData;
+        });
+        
+        const xmlBuilder = new XMLBuilder({
+            format: true
+        });
+        
+        const xmlData = xmlBuilder.build({
+            passengers: {
+                passenger: passengers
+            }
+        });
+        
+        res.writeHead(200, { 'Content-Type': 'application/xml' });
+        res.end(xmlData);
+    } catch (error) {
+        res.writeHead(error.statusCode, { 'Content-Type': 'text/plain' });
+        res.end(`Error: ${error.message}`);
     }
-    
-    const passengers = passengersData.map(passenger => {
-        const passengerData = {
-            name: passenger.Name,
-            ticket: passenger.Ticket
-        };
-        
-        if (params.get('age') === 'true') {
-            passengerData.age = passenger.Age !== null ? passenger.Age : 'N/A';
-        }
-        
-        return passengerData;
-    });
-    
-    const xmlBuilder = new XMLBuilder({
-        format: true
-    });
-    
-    const xmlData = xmlBuilder.build({
-        passengers: {
-            passenger: passengers
-        }
-    });
-    
-    res.writeHead(200, { 'Content-Type': 'application/xml' });
-    res.end(xmlData);
 });
 
 server.listen(options.port, options.host, () => {
